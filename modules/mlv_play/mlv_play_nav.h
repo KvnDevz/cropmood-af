@@ -330,4 +330,18 @@ static size_t mlv_nav_format_osd_line(
     return pos;
 }
 
+static uint32_t mlv_nav_delete_countdown_sec(uint32_t armed_at_ms, uint32_t now_ms, uint32_t max_ms)
+{
+    if (armed_at_ms == 0 || max_ms == 0)
+    {
+        return 0;
+    }
+    uint32_t elapsed = now_ms - armed_at_ms;
+    if (elapsed >= max_ms)
+    {
+        return 0;
+    }
+    return (max_ms - elapsed + 999U) / 1000U;
+}
+
 #endif /* _MLV_PLAY_NAV_H_ */

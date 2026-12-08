@@ -80,6 +80,7 @@ static unsigned int fps1000 = 0; /* used for RAW playback */
 
 static volatile uint32_t mlv_play_render_abort = 0;
 static volatile uint32_t mlv_play_rendering = 0;
+static volatile uint32_t mlv_play_active = 0;
 static volatile uint32_t mlv_play_stopfile = 0;
 static volatile uint32_t mlv_play_switch_to_canon = 0;
 static volatile uint32_t mlv_play_osd_running = 0;
@@ -172,8 +173,15 @@ static const char *mlv_play_basename(const char *path)
     {
         return "";
     }
-    const char *slash = strrchr(path, '/');
-    return slash ? (slash + 1) : path;
+    const char *base = path;
+    for (const char *p = path; *p != '\0'; p++)
+    {
+        if (*p == '/')
+        {
+            base = p + 1;
+        }
+    }
+    return base;
 }
 
 static void mlv_play_get_clip_pos(uint32_t *idx_1based, uint32_t *total)
@@ -603,13 +611,15 @@ static uint32_t mlv_play_osd_delete_selected = 0;
 static void mlv_play_osd_delete(char *msg, uint32_t msg_len, uint32_t selected)
 {
     uint32_t max_time = 5000;
+    uint32_t now = get_ms_clock();
 
-    if(selected)
+    if (selected)
     {
-        if(!mlv_play_osd_delete_selected || selected == 2)
+        uint32_t remaining = mlv_nav_delete_countdown_sec(mlv_play_osd_delete_selected, now, max_time);
+        if (!remaining || selected == 2)
         {
             mlv_play_osd_force_redraw = 1;
-            mlv_play_osd_delete_selected = get_ms_clock();
+            mlv_play_osd_delete_selected = now ? now : 1;
         }
         else
         {
@@ -618,15 +628,14 @@ static void mlv_play_osd_delete(char *msg, uint32_t msg_len, uint32_t selected)
             mlv_play_delete_request();
         }
     }
-    
-    if(msg)
+
+    if (msg)
     {
-        uint32_t time_passed = get_ms_clock() - mlv_play_osd_delete_selected;
-        uint32_t seconds = (max_time - time_passed) / 1000;
-        
-        if(mlv_play_osd_delete_selected && seconds > 0)
+        uint32_t seconds = mlv_nav_delete_countdown_sec(mlv_play_osd_delete_selected, now, max_time);
+
+        if (seconds > 0)
         {
-            snprintf(msg, msg_len, "[delete? %ds]", seconds);
+            snprintf(msg, msg_len, "[delete? %us]", (unsigned)seconds);
         }
         else
         {
@@ -797,6 +806,8 @@ static void mlv_play_osd_task(void *priv)
     mlv_play_osd_state = MLV_OSD_IDLE;
     mlv_play_osd_y = os.y_max + 1;
     mlv_play_osd_item = 1;
+    mlv_play_osd_force_redraw = 0;
+    mlv_play_osd_delete_selected = 0;
     mlv_play_paused = 0;
 
     uint32_t last_keypress_time = get_ms_clock();
@@ -2898,6 +2909,13 @@ static void mlv_play_task(void *priv)
         return;
     }
 
+    mlv_play_active = 1;
+    mlv_play_render_abort = 0;
+    mlv_play_switch_to_canon = 0;
+    mlv_play_delete_requested = 0;
+    mlv_play_osd_delete_selected = 0;
+    mlv_play_osd_force_redraw = 0;
+
     FILE **chunk_files = NULL;
     uint32_t chunk_count = 0;
     const char *filename = (const char *)priv;
@@ -2923,6 +2941,24 @@ static void mlv_play_task(void *priv)
     mlv_play_show_dlg(0, "Building playlist...");
     mlv_playlist_build();
     mlv_play_show_dlg(0, 0);
+
+    /* user pressed MENU / half-shutter during startup or card scan */
+    if (mlv_play_render_abort || ml_shutdown_requested)
+    {
+        mlv_playlist_free();
+        exit_play_qr_mode();
+        mlv_play_delete_requested = 0;
+        mlv_play_osd_delete_selected = 0;
+        mlv_play_osd_force_redraw = 0;
+        mlv_play_switch_to_canon = 0;
+        mlv_play_render_abort = 0;
+        raw_info.black_level = old_black_level;
+        raw_info.white_level = old_white_level;
+        raw_info.bits_per_pixel = old_bits_per_pixel;
+        mlv_play_active = 0;
+        give_semaphore(mlv_play_sem);
+        return;
+    }
 
     const char *pref_path = NULL;
     uint32_t pref_size = 0;
@@ -2956,10 +2992,12 @@ static void mlv_play_task(void *priv)
         mlv_playlist_free();
         mlv_play_delete_requested = 0;
         mlv_play_osd_delete_selected = 0;
+        mlv_play_osd_force_redraw = 0;
         mlv_play_switch_to_canon = 0;
         raw_info.black_level = old_black_level;
         raw_info.white_level = old_white_level;
         raw_info.bits_per_pixel = old_bits_per_pixel;
+        mlv_play_active = 0;
         give_semaphore(mlv_play_sem);
         return;
     }
@@ -3063,6 +3101,7 @@ cleanup:
         mlv_play_leave_playback(go_canon);
         mlv_play_delete_requested = 0;
         mlv_play_osd_delete_selected = 0;
+        mlv_play_osd_force_redraw = 0;
         mlv_play_switch_to_canon = 0;
 
         /* undo black and white level change */
@@ -3070,6 +3109,7 @@ cleanup:
         raw_info.white_level = old_white_level;
         raw_info.bits_per_pixel = old_bits_per_pixel;
 
+        mlv_play_active = 0;
         give_semaphore(mlv_play_sem);
     }
 }
@@ -3078,8 +3118,12 @@ cleanup:
 void mlv_play_file(char *filename)
 {
     gui_stop_menu();
-    
-    task_create("mlv_play_task", 0x1e, 0x4000, mlv_play_task, (void*)filename);
+
+    mlv_play_active = 1;
+    if (!task_create("mlv_play_task", 0x1e, 0x4000, mlv_play_task, (void*)filename))
+    {
+        mlv_play_active = 0;
+    }
 }
 
 FILETYPE_HANDLER(mlv_play_filehandler)
@@ -3186,26 +3230,83 @@ static unsigned int mlv_play_keypress_cbr(unsigned int key)
             }
         }
     }
-    else if(raw_video_enabled || mlv_video_enabled)
+    else if (mlv_play_active)
+    {
+        /* Pass internal/untranslated Canon GUI state events through so
+         * enter_play_mode() / exit_play_qr_mode() transitions complete cleanly */
+        if (key == 0)
+        {
+            return 1;
+        }
+
+        switch (key)
+        {
+            case MODULE_KEY_MENU:
+                mlv_play_render_abort = 1;
+                return 0;
+
+            case MODULE_KEY_PLAY:
+            case MODULE_KEY_PRESS_SET:
+            case MODULE_KEY_UNPRESS_SET:
+            case MODULE_KEY_JOY_CENTER:
+            case MODULE_KEY_WHEEL_UP:
+            case MODULE_KEY_WHEEL_DOWN:
+            case MODULE_KEY_WHEEL_LEFT:
+            case MODULE_KEY_WHEEL_RIGHT:
+            case MODULE_KEY_PRESS_UP:
+            case MODULE_KEY_PRESS_UP_RIGHT:
+            case MODULE_KEY_PRESS_UP_LEFT:
+            case MODULE_KEY_PRESS_RIGHT:
+            case MODULE_KEY_PRESS_LEFT:
+            case MODULE_KEY_PRESS_DOWN_RIGHT:
+            case MODULE_KEY_PRESS_DOWN_LEFT:
+            case MODULE_KEY_PRESS_DOWN:
+            case MODULE_KEY_UNPRESS_UDLR:
+            case MODULE_KEY_INFO:
+            case MODULE_KEY_Q:
+            case MODULE_KEY_PICSTYLE:
+            case MODULE_KEY_PRESS_DP:
+            case MODULE_KEY_UNPRESS_DP:
+            case MODULE_KEY_RATE:
+            case MODULE_KEY_TRASH:
+            case MODULE_KEY_PRESS_ZOOMIN:
+            case MODULE_KEY_TOUCH_1_FINGER:
+            case MODULE_KEY_UNTOUCH_1_FINGER:
+            case MODULE_KEY_TOUCH_2_FINGER:
+            case MODULE_KEY_UNTOUCH_2_FINGER:
+                /* Consume user input while scanning playlist or switching modes
+                 * so clicks don't leak into Canon's underlying gallery */
+                return 0;
+
+            default:
+                /* Half-shutter / REC / other abort button cancels startup scan */
+                mlv_play_render_abort = 1;
+                return 0;
+        }
+    }
+    else if (raw_video_enabled || mlv_video_enabled)
     {
         if (!is_movie_mode())
             return 1;
 
         if (!liveview_display_idle())
             return 1;
-        
+
         if (RECORDING)
             return 1;
-        
-        switch(key)
+
+        switch (key)
         {
             case MODULE_KEY_PLAY:
             {
-                task_create("mlv_play_task", 0x1e, 0x4000, mlv_play_task, NULL);
+                mlv_play_active = 1;
+                if (!task_create("mlv_play_task", 0x1e, 0x4000, mlv_play_task, NULL))
+                {
+                    mlv_play_active = 0;
+                }
                 return 0;
             }
         }
-        
     }
     
     return 1;

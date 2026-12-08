@@ -187,6 +187,23 @@ static void test_osd_idle_constant_is_3000(void)
     assert(MLV_PLAY_OSD_IDLE_MS == 3000);
 }
 
+static void test_delete_countdown_no_unsigned_underflow(void)
+{
+    /* Disarmed */
+    assert(mlv_nav_delete_countdown_sec(0, 5000, 5000) == 0);
+    /* Active countdown */
+    assert(mlv_nav_delete_countdown_sec(1000, 1000, 5000) == 5);
+    assert(mlv_nav_delete_countdown_sec(1000, 2000, 5000) == 4);
+    assert(mlv_nav_delete_countdown_sec(1000, 5999, 5000) == 1);
+    /* Exact boundary and past-expiry must return 0 (no unsigned underflow!) */
+    assert(mlv_nav_delete_countdown_sec(1000, 6000, 5000) == 0);
+    assert(mlv_nav_delete_countdown_sec(1000, 6001, 5000) == 0);
+    assert(mlv_nav_delete_countdown_sec(1000, 60000, 5000) == 0);
+    /* Safe across uint32_t clock rollover */
+    assert(mlv_nav_delete_countdown_sec(0xFFFFFF00U, 0x00000100U, 5000) == 5);
+    assert(mlv_nav_delete_countdown_sec(0xFFFFFF00U, 0x00002000U, 5000) == 0);
+}
+
 int main(void)
 {
     test_left_right_step_clip_when_osd_hidden();
@@ -197,6 +214,7 @@ int main(void)
     test_touch_ignored_menu_and_other_abort();
     test_osd_format_with_eight_items_and_delete_countdown_fits_safely();
     test_osd_idle_constant_is_3000();
-    printf("All 8 nav tests passed.\n");
+    test_delete_countdown_no_unsigned_underflow();
+    printf("All 9 nav tests passed.\n");
     return 0;
 }

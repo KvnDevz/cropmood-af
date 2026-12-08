@@ -132,6 +132,44 @@ class TestMlvPlayIntegration(unittest.TestCase):
                         f"{hdr} includes {stripped} without #ifndef MODULE guard",
                     )
 
+    def test_delete_countdown_and_force_redraw_reset(self) -> None:
+        osd_del = extract_function_body(
+            self.src, r"static void mlv_play_osd_delete\s*\([^)]*\)"
+        )
+        self.assertIn("mlv_nav_delete_countdown_sec", osd_del)
+        self.assertNotIn("(max_time - time_passed) / 1000", osd_del)
+
+        osd_task = extract_function_body(
+            self.src, r"static void mlv_play_osd_task\s*\([^)]*\)"
+        )
+        self.assertIn("mlv_play_osd_force_redraw = 0;", osd_task)
+
+        play_task = extract_function_body(
+            self.src, r"static void mlv_play_task\s*\([^)]*\)"
+        )
+        self.assertGreaterEqual(
+            play_task.count("mlv_play_osd_force_redraw = 0;"),
+            2,
+            "mlv_play_task must reset mlv_play_osd_force_redraw on both early exit and cleanup",
+        )
+
+    def test_keypress_active_guard_and_no_strrchr(self) -> None:
+        keypress = extract_function_body(
+            self.src, r"static unsigned int mlv_play_keypress_cbr\s*\([^)]*\)"
+        )
+        self.assertIn("mlv_play_active", keypress)
+        self.assertRegex(
+            keypress,
+            r"else\s+if\s*\(\s*mlv_play_active\s*\)",
+            "mlv_play_keypress_cbr must guard startup/scan/exit window via mlv_play_active",
+        )
+        # During mlv_play_active && !mlv_play_rendering, internal Canon events (key == 0) must pass through
+        self.assertRegex(
+            keypress,
+            r"else\s+if\s*\(\s*mlv_play_active\s*\)\s*\{[^}]*if\s*\(\s*key\s*==\s*0\s*\)\s*\{[^}]*return\s+1\s*;",
+        )
+        self.assertNotIn("strrchr(", self.src, "Avoid implicit tcc dependency on strrchr")
+
 
 if __name__ == "__main__":
     unittest.main()
