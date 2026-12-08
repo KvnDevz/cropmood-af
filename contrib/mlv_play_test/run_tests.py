@@ -50,8 +50,8 @@ def find_vcvars64():
 
 
 def get_msvc_env(vcvars_path):
-    cmd = f'"{vcvars_path}" >nul && set'
-    out = subprocess.check_output(["cmd.exe", "/c", cmd], text=True)
+    cmd = f'call "{vcvars_path}" >nul && set'
+    out = subprocess.check_output(cmd, shell=True, text=True)
     env = {}
     for line in out.splitlines():
         if "=" in line:
@@ -71,7 +71,13 @@ def run_c_tests():
         vcvars = find_vcvars64()
         if vcvars:
             msvc_env = get_msvc_env(vcvars)
-            compiler = "cl.exe"
+            path_val = msvc_env.get("Path") or msvc_env.get("PATH") or ""
+            compiler = shutil.which("cl.exe", path=path_val)
+            is_msvc = bool(compiler)
+        else:
+            is_msvc = False
+    else:
+        is_msvc = False
 
     if not compiler:
         print("ERROR: No C compiler found (gcc, clang, or MSVC cl.exe).", file=sys.stderr)
@@ -86,9 +92,9 @@ def run_c_tests():
             exe_path = os.path.join(tmpdir, exe_name)
             obj_path = os.path.join(tmpdir, os.path.splitext(name)[0] + ".obj")
 
-            if compiler == "cl.exe":
+            if is_msvc:
                 compile_cmd = [
-                    "cl.exe",
+                    compiler,
                     "/nologo",
                     "/W4",
                     "/WX",
