@@ -3,9 +3,10 @@
 
 #include <stdint.h>
 #include <stddef.h>
-#include <stdlib.h>
 #include <string.h>
-#include <stdio.h>
+#ifndef MODULE
+#include <stdlib.h>
+#endif
 
 #define MLV_PLAY_MAX_PATH    128
 #define MLV_ATTR_VOLUME      0x08
@@ -257,18 +258,26 @@ static int mlv_playlist_scan(
                 {
                     if (!mlv_playlist_is_root_skip_dir(directory, file.name))
                     {
-                        int n = snprintf(path_buf, sizeof(path_buf), "%s%s/", directory, file.name);
-                        if (n > 0 && (size_t)n < sizeof(path_buf))
+                        size_t dlen = strlen(directory);
+                        size_t nlen = strlen(file.name);
+                        if (dlen + nlen + 2 <= sizeof(path_buf))
                         {
+                            memcpy(path_buf, directory, dlen);
+                            memcpy(path_buf + dlen, file.name, nlen);
+                            path_buf[dlen + nlen] = '/';
+                            path_buf[dlen + nlen + 1] = '\0';
                             mlv_playlist_push_dir(&dir_queue, &q_tail, &q_cap, path_buf);
                         }
                     }
                 }
                 else if (file.size > 0 && mlv_playlist_is_video_name(file.name))
                 {
-                    int n = snprintf(path_buf, sizeof(path_buf), "%s%s", directory, file.name);
-                    if (n > 0 && (size_t)n < sizeof(path_buf))
+                    size_t dlen = strlen(directory);
+                    size_t nlen = strlen(file.name);
+                    if (dlen + nlen + 1 <= sizeof(path_buf))
                     {
+                        memcpy(path_buf, directory, dlen);
+                        memcpy(path_buf + dlen, file.name, nlen + 1);
                         mlv_playlist_append(pl, path_buf, file.size, file.timestamp);
                     }
                 }
