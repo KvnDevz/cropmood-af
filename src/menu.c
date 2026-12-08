@@ -7750,7 +7750,7 @@ int handle_longpress_events(struct event * event)
     /* also trigger menu by a long press on ERASE (DOWN) */
     if (event->param == BGMT_PRESS_DOWN)
     {
-        if (!gui_menu_shown() && !IS_FAKE(event))
+        if (!gui_menu_shown() && !PLAY_OR_QR_MODE && !IS_FAKE(event))
         {
             erase_longpress.pressed = 1;
             erase_longpress.count = 0;
@@ -7776,7 +7776,7 @@ int handle_longpress_events(struct event * event)
      * expanding-circle feedback. A short UP is re-injected unchanged. */
     if (event->param == BGMT_PRESS_UP)
     {
-        if (!gui_menu_shown() && !IS_FAKE(event))
+        if (!gui_menu_shown() && !PLAY_OR_QR_MODE && !IS_FAKE(event))
         {
             /* EOS M may repeat BGMT_PRESS_UP while the pad is still held.
              * Treat repeats as part of the current gesture. Resetting here
