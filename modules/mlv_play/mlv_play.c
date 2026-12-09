@@ -159,10 +159,13 @@ static void mlv_play_flush_queue(struct msg_queue *queue)
     uint32_t messages = 0;
 
     msg_queue_count(queue, &messages);
-    while(messages > 0)
+    while (messages > 0)
     {
         uint32_t tmp_buf = 0;
-        msg_queue_receive(queue, &tmp_buf, 0);
+        if (msg_queue_receive(queue, &tmp_buf, 10))
+        {
+            break;
+        }
         msg_queue_count(queue, &messages);
     }
 }
@@ -814,9 +817,13 @@ static void mlv_play_osd_task(void *priv)
     TASK_LOOP
     {
         uint32_t key = 0;
-        uint32_t timeout = next_render_time - get_ms_clock();
-
-        timeout = MIN(timeout, mlv_play_idle_timestep);
+        uint32_t now = get_ms_clock();
+        int32_t diff = (int32_t)(next_render_time - now);
+        uint32_t timeout = (diff > 0) ? MIN((uint32_t)diff, mlv_play_idle_timestep) : 10;
+        if (timeout == 0)
+        {
+            timeout = 1;
+        }
 
         if (!msg_queue_receive(mlv_play_queue_osd, &key, timeout))
         {
@@ -1692,9 +1699,16 @@ static void mlv_play_render_task(uint32_t priv)
                 msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer_paused);
                 buffer_paused = NULL;
             }
-            while (!msg_queue_receive(mlv_play_queue_render, &buffer, 0))
+            uint32_t pending = 0;
+            msg_queue_count(mlv_play_queue_render, &pending);
+            while (pending > 0)
             {
+                if (msg_queue_receive(mlv_play_queue_render, &buffer, 10))
+                {
+                    break;
+                }
                 msg_queue_post(mlv_play_queue_empty, (uint32_t) buffer);
+                msg_queue_count(mlv_play_queue_render, &pending);
             }
             redraw_loop = 0;
             mlv_play_render_flush = 0;
@@ -2726,42 +2740,44 @@ static void mlv_play(char *filename, FILE **chunk_files, uint32_t chunk_count)
     }
 }
 
+typedef struct
+{
+    struct fio_file file;
+} mlv_fio_scan_ctx_t;
+
 static void *mlv_fio_find_first(const char *dir, mlv_scan_entry_t *out, void *ctx)
 {
-    (void)ctx;
-    struct fio_file file;
-    memset(&file, 0, sizeof(file));
+    mlv_fio_scan_ctx_t *sc = (mlv_fio_scan_ctx_t *)ctx;
+    memset(&sc->file, 0, sizeof(sc->file));
 
-    struct fio_dirent *dirent = FIO_FindFirstEx(dir, &file);
+    struct fio_dirent *dirent = FIO_FindFirstEx(dir, &sc->file);
     if (IS_ERROR(dirent))
     {
         return NULL;
     }
 
-    file.name[sizeof(file.name) - 1] = '\0';
-    out->mode = file.mode;
-    out->size = file.size;
-    out->timestamp = file.timestamp;
-    snprintf(out->name, sizeof(out->name), "%s", file.name);
+    sc->file.name[sizeof(sc->file.name) - 1] = '\0';
+    out->mode = sc->file.mode;
+    out->size = sc->file.size;
+    out->timestamp = sc->file.timestamp;
+    snprintf(out->name, sizeof(out->name), "%s", sc->file.name);
     return (void *)dirent;
 }
 
 static int mlv_fio_find_next(void *handle, mlv_scan_entry_t *out, void *ctx)
 {
-    (void)ctx;
-    struct fio_file file;
-    memset(&file, 0, sizeof(file));
+    mlv_fio_scan_ctx_t *sc = (mlv_fio_scan_ctx_t *)ctx;
 
-    if (FIO_FindNextEx((struct fio_dirent *)handle, &file) != 0)
+    if (FIO_FindNextEx((struct fio_dirent *)handle, &sc->file) != 0)
     {
         return -1;
     }
 
-    file.name[sizeof(file.name) - 1] = '\0';
-    out->mode = file.mode;
-    out->size = file.size;
-    out->timestamp = file.timestamp;
-    snprintf(out->name, sizeof(out->name), "%s", file.name);
+    sc->file.name[sizeof(sc->file.name) - 1] = '\0';
+    out->mode = sc->file.mode;
+    out->size = sc->file.size;
+    out->timestamp = sc->file.timestamp;
+    snprintf(out->name, sizeof(out->name), "%s", sc->file.name);
     return 0;
 }
 
@@ -2769,6 +2785,12 @@ static void mlv_fio_find_close(void *handle, void *ctx)
 {
     (void)ctx;
     FIO_FindClose((struct fio_dirent *)handle);
+}
+
+static int mlv_fio_should_abort(void *ctx)
+{
+    (void)ctx;
+    return (mlv_play_render_abort || ml_shutdown_requested) ? 1 : 0;
 }
 
 static void mlv_playlist_free(void)
@@ -2787,11 +2809,13 @@ static void mlv_playlist_free(void)
 static void mlv_playlist_build(void)
 {
     static const char *const roots[2] = { "A:/", "B:/" };
+    mlv_fio_scan_ctx_t scan_ctx;
     mlv_scan_ops_t ops;
     ops.find_first = mlv_fio_find_first;
     ops.find_next = mlv_fio_find_next;
     ops.find_close = mlv_fio_find_close;
-    ops.ctx = NULL;
+    ops.should_abort = mlv_fio_should_abort;
+    ops.ctx = &scan_ctx;
 
     int found = 0;
     if (mlv_playlist_sem && !take_semaphore(mlv_playlist_sem, 1000))
@@ -2810,10 +2834,12 @@ static void mlv_play_leave_playback(int stay_in_canon_play)
     /* wake OSD task immediately so it observes mlv_play_render_abort without waiting up to 1s */
     msg_queue_post(mlv_play_queue_osd, 0);
 
-    while ((mlv_play_rendering || mlv_play_osd_running) && !ml_shutdown_requested)
+    for (int wait = 0; wait < 150 && (mlv_play_rendering || mlv_play_osd_running) && !ml_shutdown_requested; wait++)
     {
         msleep(20);
     }
+    mlv_play_rendering = 0;
+    mlv_play_osd_running = 0;
 
     /* clean up buffers - free memories and all buffers */
     while (1)
@@ -3030,6 +3056,7 @@ static void mlv_play_task(void *priv)
         {
             if (!mlv_play_should_stop())
             {
+                trace_write(mlv_play_trace_ctx, "[Play] start '%s' (%d chunk(s))", mlv_play_current_filename, chunk_count);
                 /* clear anything on screen */
                 mlv_play_clear_screen();
 
@@ -3048,10 +3075,12 @@ static void mlv_play_task(void *priv)
         if (mlv_play_rendering && !mlv_play_session_should_exit())
         {
             mlv_play_render_flush = 1;
-            while (mlv_play_render_flush && mlv_play_rendering && !mlv_play_session_should_exit())
+            for (int wait = 0; wait < 200 && mlv_play_render_flush && mlv_play_rendering && !mlv_play_session_should_exit(); wait++)
             {
                 msleep(10);
             }
+            mlv_play_render_flush = 0;
+            trace_write(mlv_play_trace_ctx, "[Play] flush done pending=%d exit=%d", mlv_play_has_pending_switch(), mlv_play_session_should_exit());
         }
 
         /* wait until user switches clips, deletes, or exits playback */

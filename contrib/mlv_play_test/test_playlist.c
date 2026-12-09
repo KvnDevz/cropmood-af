@@ -73,6 +73,7 @@ static mlv_scan_ops_t make_ops(mock_fs_t *fs)
     ops.find_first = mock_find_first;
     ops.find_next = mock_find_next;
     ops.find_close = mock_find_close;
+    ops.should_abort = NULL;
     ops.ctx = fs;
     return ops;
 }
@@ -348,6 +349,34 @@ static void test_empty_card_returns_minus_one(void)
     mlv_playlist_clear(&pl);
 }
 
+static int mock_abort_now(void *ctx)
+{
+    (void)ctx;
+    return 1;
+}
+
+static void test_scan_respects_abort_callback(void)
+{
+    static const mlv_scan_entry_t root_b[] = {
+        { MLV_ATTR_DIRECTORY, 0, 0, "DCIM" },
+        { 0, 4096, 100, "M08-2201.MLV" },
+    };
+    static const mock_dir_t dirs[] = {
+        { "B:/", root_b, 2 },
+    };
+    mock_fs_t fs = { dirs, 1, 20, 0 };
+    mlv_scan_ops_t ops = make_ops(&fs);
+    ops.should_abort = mock_abort_now;
+    const char *roots[] = { "B:/" };
+
+    mlv_playlist_t pl;
+    mlv_playlist_init(&pl);
+    assert(mlv_playlist_scan(&pl, roots, 1, &ops) == 0);
+    assert(pl.count == 0);
+    assert(fs.open_count == 0);
+    mlv_playlist_clear(&pl);
+}
+
 int main(void)
 {
     test_exfat_empty_dir_entry_skipped();
@@ -358,6 +387,7 @@ int main(void)
     test_wrap_around_and_rapid_click_coalescing();
     test_delete_start_middle_end_and_last_clip_returns_empty();
     test_empty_card_returns_minus_one();
-    printf("8 playlist tests passed\n");
+    test_scan_respects_abort_callback();
+    printf("9 playlist tests passed\n");
     return 0;
 }

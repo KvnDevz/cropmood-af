@@ -32,6 +32,7 @@ typedef struct
     void *(*find_first)(const char *dir, mlv_scan_entry_t *out, void *ctx);
     int (*find_next)(void *handle, mlv_scan_entry_t *out, void *ctx);
     void (*find_close)(void *handle, void *ctx);
+    int (*should_abort)(void *ctx);
     void *ctx;
 } mlv_scan_ops_t;
 
@@ -238,6 +239,11 @@ static int mlv_playlist_scan(
 
     while (q_head < q_tail)
     {
+        if (ops->should_abort && ops->should_abort(ops->ctx))
+        {
+            break;
+        }
+
         char *directory = dir_queue[q_head++];
         memset(&file, 0, sizeof(file));
         void *handle = ops->find_first(directory, &file, ops->ctx);
@@ -245,6 +251,11 @@ static int mlv_playlist_scan(
         {
             do
             {
+                if (ops->should_abort && ops->should_abort(ops->ctx))
+                {
+                    break;
+                }
+
                 file.name[MLV_PLAY_MAX_PATH - 1] = '\0';
 
                 /* Skip ExFAT empty entries, dotfiles, and volume labels. */
@@ -288,6 +299,11 @@ static int mlv_playlist_scan(
             ops->find_close(handle, ops->ctx);
         }
         free(directory);
+    }
+
+    while (q_head < q_tail)
+    {
+        free(dir_queue[q_head++]);
     }
 
     if (dir_queue)

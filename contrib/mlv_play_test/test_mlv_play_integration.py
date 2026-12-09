@@ -179,6 +179,28 @@ class TestMlvPlayIntegration(unittest.TestCase):
             "Variable 64-bit left shift emits __aeabi_llsl on ARMv5TE",
         )
 
+    def test_no_blocking_zero_timeout_msg_queue_receive(self) -> None:
+        # In DryOS, msg_queue_receive(q, &buf, 0) blocks FOREVER (not non-blocking poll!).
+        self.assertNotRegex(
+            self.src,
+            r"msg_queue_receive\s*\([^;]*,\s*0\s*\)",
+            "msg_queue_receive(..., 0) blocks forever in DryOS and deadlocks playback/clip switches",
+        )
+
+        render_task = extract_function_body(
+            self.src, r"static void mlv_play_render_task\s*\([^)]*\)"
+        )
+        self.assertIn("msg_queue_count(mlv_play_queue_render", render_task)
+
+        osd_task = extract_function_body(
+            self.src, r"static void mlv_play_osd_task\s*\([^)]*\)"
+        )
+        self.assertRegex(
+            osd_task,
+            r"if\s*\(\s*timeout\s*==\s*0\s*\)",
+            "mlv_play_osd_task must clamp timeout >= 1 so msg_queue_receive never receives 0",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
