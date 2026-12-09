@@ -201,6 +201,22 @@ class TestMlvPlayIntegration(unittest.TestCase):
             "mlv_play_osd_task must clamp timeout >= 1 so msg_queue_receive never receives 0",
         )
 
+    def test_osd_draw_uses_bmp_lock_and_resets_line(self) -> None:
+        osd_draw = extract_function_body(
+            self.src, r"static uint32_t mlv_play_osd_draw\s*\([^)]*\)"
+        )
+        self.assertIn("BMP_LOCK", osd_draw)
+        self.assertNotRegex(
+            osd_draw,
+            r"BMP_LOCK\s*\([^;]*\breturn\b",
+            "Must never return from inside BMP_LOCK",
+        )
+
+        osd_task = extract_function_body(
+            self.src, r"static void mlv_play_osd_task\s*\([^)]*\)"
+        )
+        self.assertIn("mlv_play_osd_line[0] = '\\0';", osd_task)
+
 
 if __name__ == "__main__":
     unittest.main()

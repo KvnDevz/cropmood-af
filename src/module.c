@@ -933,6 +933,20 @@ int module_send_keypress(int module_key)
 int handle_module_keys(struct event * event)
 {
     int count = 1;
+    int raw_key = event->param;
+
+#ifdef BGMT_Q_SET
+    /* Cameras with a combined Q/SET button (e.g. EOS M) emit BGMT_Q_SET
+     * physically. In GUISTATE_IDLE, qset_longpress converts short presses to
+     * BGMT_PRESS_SET and long presses to fake BGMT_Q_SET for Canon Quick
+     * Control. In playback/QR outside ML menu, map physical BGMT_Q_SET to
+     * BGMT_PRESS_SET for portable module handlers without mutating event->param
+     * or hijacking LV/Q-menu long presses. */
+    if (raw_key == BGMT_Q_SET && PLAY_OR_QR_MODE && !gui_menu_shown() && !IS_FAKE(event))
+    {
+        raw_key = BGMT_PRESS_SET;
+    }
+#endif
     
     if (event->param == BGMT_WHEEL_UP || event->param == BGMT_WHEEL_DOWN || event->param == BGMT_WHEEL_LEFT ||  event->param == BGMT_WHEEL_RIGHT)
     {
@@ -955,7 +969,7 @@ int handle_module_keys(struct event * event)
                     /* one event may include multiple key presses - decompose it */
                     for (int i = 0; i < count; i++)
                     {
-                        int portable_key = module_translate_key(event->param, MODULE_KEY_PORTABLE);
+                        int portable_key = module_translate_key(raw_key, MODULE_KEY_PORTABLE);
                         pass_event &= cbr->handler(portable_key);
                     }
                     if (!pass_event)

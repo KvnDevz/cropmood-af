@@ -96,6 +96,7 @@ static int mlv_play_zoom_y_pct = 0;
 static uint32_t mlv_play_trace_ctx = TRACE_ERROR;
 
 static uint32_t mlv_play_osd_state = MLV_OSD_IDLE;
+static char mlv_play_osd_line[MLV_PLAY_OSD_LINE_SIZE] = "";
 static int32_t mlv_play_osd_x = 360;
 static int32_t mlv_play_osd_y = 0;
 static uint32_t mlv_play_render_timestep = 10;
@@ -696,15 +697,13 @@ static uint32_t mlv_play_osd_draw(void)
     uint32_t redraw = 0;
     uint32_t border = 4;
     uint32_t y_offset = 28;
-
-    /* undraw last drawn OSD item */
-    static char osd_line[MLV_PLAY_OSD_LINE_SIZE] = "";
-
     uint32_t h = fontspec_height(FONT_LARGE);
-    if (osd_line[0] != '\0')
+    uint32_t old_w = 0;
+    int32_t old_y = mlv_play_osd_y;
+
+    if (mlv_play_osd_line[0] != '\0')
     {
-        uint32_t old_w = bmp_string_width(FONT_LARGE, osd_line);
-        bmp_fill(COLOR_EMPTY, mlv_play_osd_x - old_w/2 - border, mlv_play_osd_y - border, old_w + 2 * border, h + 2 * border);
+        old_w = bmp_string_width(FONT_LARGE, mlv_play_osd_line);
     }
 
     /* handle animation */
@@ -719,14 +718,20 @@ static uint32_t mlv_play_osd_draw(void)
         case MLV_OSD_HIDDEN:
         case MLV_OSD_IDLE:
         {
+            if (old_w > 0)
+            {
+                BMP_LOCK(
+                    bmp_fill(COLOR_EMPTY, mlv_play_osd_x - (int32_t)(old_w / 2) - (int32_t)border, old_y - (int32_t)border, old_w + 2 * border, h + 2 * border);
+                )
+            }
             mlv_play_osd_y = os.y_max + 1;
-            osd_line[0] = '\0';
+            mlv_play_osd_line[0] = '\0';
             return 0;
         }
 
         case MLV_OSD_FADEIN:
         {
-            int y_top = os.y_max - font_large.height - y_offset;
+            int y_top = os.y_max - (int)h - (int)y_offset;
             mlv_play_osd_y = MAX(mlv_play_osd_y - (int32_t)border, y_top);
             if (mlv_play_osd_y <= y_top)
             {
@@ -742,8 +747,14 @@ static uint32_t mlv_play_osd_draw(void)
             mlv_play_osd_y = MIN(mlv_play_osd_y + (int32_t)border, y_bottom);
             if (mlv_play_osd_y >= y_bottom)
             {
+                if (old_w > 0)
+                {
+                    BMP_LOCK(
+                        bmp_fill(COLOR_EMPTY, mlv_play_osd_x - (int32_t)(old_w / 2) - (int32_t)border, old_y - (int32_t)border, old_w + 2 * border, h + 2 * border);
+                    )
+                }
                 mlv_play_osd_state = MLV_OSD_HIDDEN;
-                osd_line[0] = '\0';
+                mlv_play_osd_line[0] = '\0';
                 return 0;
             }
             redraw = 1;
@@ -765,23 +776,29 @@ static uint32_t mlv_play_osd_draw(void)
     }
 
     mlv_nav_format_osd_line(
-        osd_line, sizeof(osd_line),
+        mlv_play_osd_line, sizeof(mlv_play_osd_line),
         selected_item, sizeof(selected_item),
         &sel_prefix_chars,
         item_ptrs, COUNT(mlv_play_osd_items), mlv_play_osd_item
     );
 
-    char saved_ch = osd_line[sel_prefix_chars];
-    osd_line[sel_prefix_chars] = '\0';
-    uint32_t selected_x = bmp_string_width(FONT_LARGE, osd_line);
-    osd_line[sel_prefix_chars] = saved_ch;
+    char saved_ch = mlv_play_osd_line[sel_prefix_chars];
+    mlv_play_osd_line[sel_prefix_chars] = '\0';
+    uint32_t selected_x = bmp_string_width(FONT_LARGE, mlv_play_osd_line);
+    mlv_play_osd_line[sel_prefix_chars] = saved_ch;
 
-    uint32_t w = bmp_string_width(FONT_LARGE, osd_line);
-    bmp_fill(COLOR_BG, mlv_play_osd_x - w/2 - border, mlv_play_osd_y - border, w + 2 * border, h + 2 * border);
-    bmp_printf(FONT(FONT_LARGE,COLOR_WHITE,COLOR_BG), mlv_play_osd_x - w/2, mlv_play_osd_y, "%s", osd_line);
+    uint32_t w = bmp_string_width(FONT_LARGE, mlv_play_osd_line);
 
-    /* draw selected item over with blue background */
-    bmp_printf(FONT(FONT_LARGE,COLOR_WHITE,COLOR_BLUE), mlv_play_osd_x - w/2 + selected_x, mlv_play_osd_y, " %s ", selected_item);
+    /* Synchronize with mlv_play_render_task's BMP_LOCK idle-copy redraws */
+    BMP_LOCK(
+        if (old_w > 0)
+        {
+            bmp_fill(COLOR_EMPTY, mlv_play_osd_x - (int32_t)(old_w / 2) - (int32_t)border, old_y - (int32_t)border, old_w + 2 * border, h + 2 * border);
+        }
+        bmp_fill(COLOR_BG, mlv_play_osd_x - (int32_t)(w / 2) - (int32_t)border, mlv_play_osd_y - (int32_t)border, w + 2 * border, h + 2 * border);
+        bmp_printf(FONT(FONT_LARGE,COLOR_WHITE,COLOR_BG), mlv_play_osd_x - (int32_t)(w / 2), mlv_play_osd_y, "%s", mlv_play_osd_line);
+        bmp_printf(FONT(FONT_LARGE,COLOR_WHITE,COLOR_BLUE), mlv_play_osd_x - (int32_t)(w / 2) + (int32_t)selected_x, mlv_play_osd_y, " %s ", selected_item);
+    )
 
     return redraw;
 }
@@ -807,6 +824,7 @@ static void mlv_play_osd_task(void *priv)
     uint32_t next_render_time = get_ms_clock() + mlv_play_render_timestep;
 
     mlv_play_osd_state = MLV_OSD_IDLE;
+    mlv_play_osd_line[0] = '\0';
     mlv_play_osd_y = os.y_max + 1;
     mlv_play_osd_item = 1;
     mlv_play_osd_force_redraw = 0;
@@ -853,6 +871,9 @@ static void mlv_play_osd_task(void *priv)
                 mlv_play_zoom = nav.zoom;
                 mlv_play_zoom_x_pct = nav.zoom_x_pct;
                 mlv_play_zoom_y_pct = nav.zoom_y_pct;
+
+                trace_write(mlv_play_trace_ctx, "[OSD] key=%d mapped=%d act=%d state=%d item=%d",
+                    (int)key, (int)mapped, (int)act, (int)mlv_play_osd_state, (int)mlv_play_osd_item);
 
                 switch (act)
                 {
