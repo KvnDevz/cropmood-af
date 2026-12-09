@@ -37,15 +37,24 @@ static uint32_t mlv_play_calc_pct(int64_t position, int64_t size)
     }
 
     uint64_t rem = pos * 100ULL;
+    uint64_t step = sz;
+    /* Compute sz * 64 without variable 64-bit shift (avoids __aeabi_llsl on ARMv5TE) */
+    step += step;
+    step += step;
+    step += step;
+    step += step;
+    step += step;
+    step += step;
+
     uint32_t pct = 0;
-    for (int shift = 6; shift >= 0; shift--)
+    for (uint32_t bit = 64U; bit > 0; bit >>= 1)
     {
-        uint64_t step = sz << shift;
         if (rem >= step)
         {
             rem -= step;
-            pct += (1U << shift);
+            pct += bit;
         }
+        step >>= 1;
     }
     return (pct > 100U) ? 100U : pct;
 }

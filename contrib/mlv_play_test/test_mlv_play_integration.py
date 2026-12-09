@@ -170,6 +170,15 @@ class TestMlvPlayIntegration(unittest.TestCase):
         )
         self.assertNotIn("strrchr(", self.src, "Avoid implicit tcc dependency on strrchr")
 
+    def test_no_variable_64bit_shift_in_index_helper(self) -> None:
+        idx_src = (MLV_PLAY_DIR / "mlv_play_index.h").read_text(encoding="utf-8", errors="replace")
+        # ARMv5TE GCC 5.4 emits __aeabi_llsl (not exported in EOSM_202.sym) for variable 64-bit shifts
+        self.assertNotRegex(
+            idx_src,
+            r"\bsz\s*<<\s*[a-zA-Z_]",
+            "Variable 64-bit left shift emits __aeabi_llsl on ARMv5TE",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

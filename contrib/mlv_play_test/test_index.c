@@ -56,6 +56,11 @@ static void test_corrupt_idx_and_tiny_file_safety(void)
     assert(mlv_play_calc_pct(-5, 1000) == 0);
     assert(mlv_play_calc_pct(2000000000LL, 4000000000LL) == 50);
     assert(mlv_play_calc_pct(5000000000LL, 10000000000LL) == 50);
+    assert(mlv_play_calc_pct(1, 100) == 1);
+    assert(mlv_play_calc_pct(1, 101) == 0);
+    assert(mlv_play_calc_pct(99, 100) == 99);
+    assert(mlv_play_calc_pct(9999999999LL, 10000000000LL) == 99);
+    assert(mlv_play_calc_pct(10000000000LL, 10000000000LL) == 100);
 
     /* XREF block validation */
     assert(mlv_play_xref_block_valid(24, 24, 12, 0, 0x1234ULL, 0x1234ULL) == 0);
