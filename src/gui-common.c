@@ -108,6 +108,11 @@ static void slim_touch_step_dual_iso_recovery(int sign)
 
 static int slim_crop_rec_transition_busy(void)
 {
+    /* crop_rec arms its LV transition guard on PROP_LV_ACTION/PROP_LV_DISPSIZE
+     * when leaving Live View and only clears it once LV resumes. Never block
+     * playback, quick review, or menu input while outside Live View. */
+    if (!lv || PLAY_OR_QR_MODE || MENU_MODE)
+        return 0;
     return crop_rec_lv_transition_busy && crop_rec_lv_transition_busy();
 }
 
@@ -286,7 +291,8 @@ static int slim_touch_lv_direct_editor(struct event * event)
 
 static int slim_touch_lv_context_ok(void)
 {
-    return lv && is_movie_mode() && !RECORDING &&
+    return lv && !PLAY_OR_QR_MODE && !MENU_MODE &&
+           is_movie_mode() && !RECORDING &&
            !gui_menu_shown() && lv_dispsize != 10 &&
            !slim_crop_rec_transition_busy();
 }
@@ -549,7 +555,7 @@ static int handle_slim_rec_touch_block(struct event * event)
  * it. MENU remains available and dismisses the editor before normal handling. */
 static int handle_slim_lv_editor_keys(struct event *event)
 {
-    if (!lvinfo_touch_editor_is_open())
+    if (!lvinfo_touch_editor_is_open() || PLAY_OR_QR_MODE || MENU_MODE)
         return 1;
 
     if (event->param == BGMT_MENU)
@@ -605,7 +611,8 @@ static int slim_info_pending_short;  /* double-press / press-only path */
 
 static int slim_info_lp_context_ok(void)
 {
-    return lv && is_movie_mode() && !RECORDING && !gui_menu_shown() && lv_disp_mode == 0;
+    return lv && !PLAY_OR_QR_MODE && !MENU_MODE &&
+           is_movie_mode() && !RECORDING && !gui_menu_shown() && lv_disp_mode == 0;
 }
 
 static void slim_info_lp_tick(int timer, void * opaque)

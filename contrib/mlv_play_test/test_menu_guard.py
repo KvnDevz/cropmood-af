@@ -5,6 +5,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
 MENU_C = os.path.join(REPO, "src", "menu.c")
 MODULE_C = os.path.join(REPO, "src", "module.c")
+GUI_COMMON_C = os.path.join(REPO, "src", "gui-common.c")
 
 
 def read_menu_c():
@@ -14,6 +15,11 @@ def read_menu_c():
 
 def read_module_c():
     with open(MODULE_C, "r", encoding="utf-8", errors="replace") as f:
+        return f.read()
+
+
+def read_gui_common_c():
+    with open(GUI_COMMON_C, "r", encoding="utf-8", errors="replace") as f:
         return f.read()
 
 
@@ -80,6 +86,27 @@ class TestMenuLongpressPlayGuard(unittest.TestCase):
         self.assertIn("BGMT_PRESS_SET", handle_fn)
         # Must not mutate event->param in place (Canon gallery still needs original BGMT_Q_SET)
         self.assertNotIn("event->param = BGMT_PRESS_SET", handle_fn)
+
+    def test_slim_transition_guard_never_swallows_playback_or_menu_keys(self):
+        gui_src = read_gui_common_c()
+        busy_fn = extract_c_function(gui_src, "static int slim_crop_rec_transition_busy(void)")
+        # Entering PLAY_MODE triggers crop_rec's PROP_LV_ACTION -> eosm_lv_guard_busy = 1,
+        # which cannot clear while lv == 0. slim_crop_rec_transition_busy() must return 0
+        # outside Live View so handle_slim_rec_touch_block() does not swallow all playback keys.
+        self.assertIn("!lv", busy_fn)
+        self.assertIn("PLAY_OR_QR_MODE", busy_fn)
+        self.assertIn("MENU_MODE", busy_fn)
+
+        touch_ctx = extract_c_function(gui_src, "static int slim_touch_lv_context_ok(void)")
+        self.assertIn("!PLAY_OR_QR_MODE", touch_ctx)
+        self.assertIn("!MENU_MODE", touch_ctx)
+
+        editor_fn = extract_c_function(gui_src, "static int handle_slim_lv_editor_keys(struct event *event)")
+        self.assertIn("PLAY_OR_QR_MODE", editor_fn)
+
+        info_ctx = extract_c_function(gui_src, "static int slim_info_lp_context_ok(void)")
+        self.assertIn("!PLAY_OR_QR_MODE", info_ctx)
+        self.assertIn("!MENU_MODE", info_ctx)
 
 
 if __name__ == "__main__":
